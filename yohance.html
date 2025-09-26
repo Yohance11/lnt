@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Daily Habit Tracker</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
+  <style>
+    body {
+      background-color: #f8ffec; /* Light pleasant background */
+    }
+    .habit-card {
+      margin-bottom: 20px;
+      border: 1px solid #d1e7dd;
+      box-shadow: 0 4px 8px rgba(0, 0, 0, 0.05);
+    }
+    .tracker-grid {
+      display: flex;
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      padding-bottom: 8px; /* Space for scrollbar */
+    }
+    .day-cell {
+      flex: 0 0 35px; /* Fixed width for each day cell */
+      height: 35px;
+      border: 1px solid #ddd;
+      margin-right: 2px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      font-size: 0.7rem;
+      cursor: pointer;
+      background-color: #f0f0f0;
+      transition: background-color 0.1s;
+      user-select: none;
+    }
+    .day-cell.completed {
+      background-color: #198754; /* Green */
+      color: white;
+      border-color: #198754;
+    }
+    .day-cell.missed {
+      background-color: #dc3545; /* Red */
+      color: white;
+      border-color: #dc3545;
+    }
+    .progress-bar-text {
+        font-size: 0.85rem;
+        font-weight: bold;
+    }
+  </style>
+</head>
+<body>
+  <div class="container my-5" style="max-width: 900px;">
+    <h2 class="text-center mb-4 text-success">Daily Habit Tracker 📅</h2>
+    
+    <div class="card mb-4 p-3 shadow-sm">
+      <div class="input-group">
+        <input type="text" id="habitInput" class="form-control" placeholder="e.g., Exercise 30 minutes, Read 10 pages">
+        <button class="btn btn-success" id="addHabitBtn">
+          <i class="bi bi-plus-lg me-1"></i> Add Habit
+        </button>
+      </div>
+    </div>
+
+    <div class="d-flex justify-content-end mb-4">
+        <button class="btn btn-sm btn-outline-danger me-2" id="clearAllBtn">
+            <i class="bi bi-x-octagon me-1"></i> Clear All Data
+        </button>
+        <button class="btn btn-sm btn-outline-warning" id="resetTrackerBtn" title="Clears all daily completion data, keeps habits">
+            <i class="bi bi-arrow-counterclockwise me-1"></i> Reset Tracker
+        </button>
+    </div>
+
+    <div id="habitList">
+      </div>
+    
+    <div class="modal fade" id="editHabitModal" tabindex="-1" aria-labelledby="editHabitModalLabel" aria-hidden="true">
+      <div class="modal-dialog">
+        <div class="modal-content">
+          <div class="modal-header">
+            <h5 class="modal-title" id="editHabitModalLabel">Edit Habit Name</h5>
+            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+          </div>
+          <div class="modal-body">
+            <input type="text" class="form-control" id="editHabitNameInput">
+            <input type="hidden" id="editHabitId">
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
+            <button type="button" class="btn btn-primary" id="saveHabitNameBtn">Save changes</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
+  
+  <script>
+    // Habit Tracker JavaScript Logic
+    $(document).ready(function () {
+      const STORAGE_KEY = 'dailyHabitsTracker';
+      const DAYS_TO_SHOW = 30; // Show tracking for the last 30 days
+      const MS_PER_DAY = 24 * 60 * 60 * 1000;
+
+      // Helper: Formats a Date object into a YYYY-MM-DD string
+      function formatDate(date) {
+        const d = new Date(date);
+        const year = d.getFullYear();
+        const month = String(d.getMonth() + 1).padStart(2, '0');
+        const day = String(d.getDate()).padStart(2, '0');
+        return `${year}-${month}-${day}`;
+      }
+
+      // Helper: Gets midnight of a date for comparison
+      function getMidnight(date) {
+        const d = new Date(date);
+        d.setHours(0, 0, 0, 0);
+        return d.getTime();
+      }
+
+      // Load habits from Local Storage
+      function loadHabits() {
+        const habitsJson = localStorage.getItem(STORAGE_KEY);
+        return habitsJson ? JSON.parse(habitsJson) : [];
+      }
+
+      // Save habits to Local Storage
+      function saveHabits(habits) {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(habits));
+      }
+      
+      // --- Streak Calculation ---
+      function calculateStreaks(habit) {
+        const todayKey = formatDate(new Date());
+        let currentStreak = 0;
+        let bestStreak = 0;
+        let runningStreak = 0;
+        let lastDate = null;
+        
+        // Convert dates from object keys to an array of Date objects
+        const completionDates = Object.keys(habit.completion)
+            .map(dateStr => new Date(dateStr))
+            .filter(date => habit.completion[formatDate(date)]); // Only include completed days
+        
+        // Sort dates descending (most recent first)
+        completionDates.sort((a, b) => b.getTime() - a.getTime());
+
+        // Use today's midnight time
+        let checkDate = getMidnight(new Date());
+        
+        // Check if today is completed
+        const isTodayCompleted = habit.completion[todayKey];
+        if (isTodayCompleted) {
+            runningStreak = 1;
+            lastDate = checkDate;
+            checkDate -= MS_PER_DAY; // Move to yesterday
+        } else {
+            // If today is not completed, streak is broken, start checking from yesterday
+            lastDate = checkDate - MS_PER_DAY; 
+        }
+
+        // Iterate backwards through days
+        while (true) {
+            const dateKey = formatDate(lastDate);
+            const isCompleted = habit.completion[dateKey];
+
+            if (isCompleted) {
+                runningStreak++;
+            } else {
+                // Streak broken or no history
+                break; 
+            }
+
+            // Update best streak
+            if (runningStreak > bestStreak) {
+                bestStreak = runningStreak;
+            }
+            
+            lastDate -= MS_PER_DAY; // Move back one day
+
+            // Safety break: don't check more than a year back
+            if (runningStreak > 365) break; 
+        }
+        
+        // If the best streak hasn't been set, and there was a running streak
+        if (runningStreak > bestStreak) {
+            bestStreak = runningStreak;
+        }
+
+        return { 
+            current: isTodayCompleted ? runningStreak : 0, 
+            best: bestStreak 
+        };
+      }
+
+
+      // --- DOM Rendering ---
+
+      function renderHabitCard(habit) {
+        const $card = $(`
+          <div class="card habit-card p-3" data-id="${habit.id}">
+            <div class="d-flex justify-content-between align-items-center mb-3">
+              <h5 class="habit-name mb-0 text-primary">${habit.name}</h5>
+              <div class="habit-actions">
+                <button class="btn btn-sm btn-outline-warning edit-habit-btn me-2" data-bs-toggle="modal" data-bs-target="#editHabitModal">
+                  <i class="bi bi-pencil-square"></i>
+                </button>
+                <button class="btn btn-sm btn-outline-danger delete-habit-btn">
+                  <i class="bi bi-trash"></i>
+                </button>
+              </div>
+            </div>
+
+            <div class="row mb-3">
+                <div class="col-6">
+                    <span class="badge bg-success me-2">Current Streak: <span class="current-streak">0</span> days</span>
+                </div>
+                <div class="col-6 text-end">
+                    <span class="badge bg-info text-dark">Best Streak: <span class="best-streak">0</span> days</span>
+                </div>
+            </div>
+
+            <div class="tracker-grid">
+              </div>
+            
+            </div>
+        `);
+
+        // Populate Daily Tracker Grid
+        const $grid = $card.find('.tracker-grid');
+        const today = new Date();
+        const midnightToday = getMidnight(today);
+
+        for (let i = DAYS_TO_SHOW - 1; i >= 0; i--) {
+          const checkDateMs = midnightToday - (i * MS_PER_DAY);
+          const checkDate = new Date(checkDateMs);
+          const dateKey = formatDate(checkDate);
+          const isCompleted = habit.completion[dateKey];
+          
+          let dayClass = '';
+          let dateTitle = checkDate.toDateString();
+          let dayDisplay = checkDate.getDate();
+
+          if (isCompleted === true) {
+            dayClass = 'completed';
+          } else if (checkDateMs < midnightToday && isCompleted !== false) {
+            // Day in the past not explicitly marked false, assume missed unless explicitly marked true
+             dayClass = 'missed';
+             // This line is for visual clarity, but the streak calculation handles missed days correctly
+          }
+          
+          const $cell = $(`
+            <div class="day-cell ${dayClass}" data-date="${dateKey}" title="${dateTitle}">
+              ${dayDisplay}
+            </div>
+          `);
+          
+          // Disable clicking on future days
+          if (checkDateMs > midnightToday) {
+             $cell.css({ 'cursor': 'default', 'opacity': '0.5' });
+          } else {
+             $cell.on('click', handleDayToggle);
+          }
+          
+          $grid.append($cell);
+        }
+        
+        // Update streaks
+        const streaks = calculateStreaks(habit);
+        $card.find('.current-streak').text(streaks.current);
+        $card.find('.best-streak').text(streaks.best);
+        
+        return $card;
+      }
+
+      function renderAllHabits() {
+        const habits = loadHabits();
+        $("#habitList").empty();
+        habits.forEach(habit => {
+          $("#habitList").append(renderHabitCard(habit));
+        });
+      }
+
+      // --- Event Handlers ---
+
+      // Toggle day completion
+      function handleDayToggle() {
+        const $cell = $(this);
+        const dateKey = $cell.data('date');
+        const habitId = parseInt($cell.closest('.habit-card').data('id'));
+        
+        let habits = loadHabits();
+        const habitIndex = habits.findIndex(h => h.id === habitId);
+
+        if (habitIndex === -1) return;
+
+        // Toggle state: completed -> missed -> default (false)
+        let isCompleted = habits[habitIndex].completion[dateKey];
+        
+        let newState = false;
+        if (isCompleted === false) {
+            newState = true; // was missed, now completed
+        } else if (isCompleted === true) {
+            newState = false; // was completed, now missed (or undefined, we use false for explicit tracking)
+        } else {
+             newState = true; // was undefined (default), now completed
+        }
+
+        habits[habitIndex].completion[dateKey] = newState;
+
+        saveHabits(habits);
+        
+        // Re-render only the affected card to update streak and cells
+        const habit = habits[habitIndex];
+        $cell.closest('.habit-card').replaceWith(renderHabitCard(habit));
+      }
+
+
+      // Add Habit Button
+      $("#addHabitBtn").click(function () {
+        const name = $("#habitInput").val().trim();
+        if (name) {
+          let habits = loadHabits();
+          const newHabit = {
+            id: Date.now(),
+            name: name,
+            completion: {} // key: YYYY-MM-DD, value: true/false
+          };
+          habits.push(newHabit);
+          saveHabits(habits);
+          $("#habitInput").val('');
+          renderAllHabits();
+        }
+      });
+      
+      // Enter key press for adding habit
+      $("#habitInput").keypress(function(e) {
+        if(e.which == 13) {
+          $("#addHabitBtn").click();
+        }
+      });
+
+      // Delete Habit Button
+      $(document).on('click', '.delete-habit-btn', function () {
+        if (!confirm('Are you sure you want to delete this habit?')) return;
+        
+        const habitId = parseInt($(this).closest('.habit-card').data('id'));
+        let habits = loadHabits().filter(h => h.id !== habitId);
+        saveHabits(habits);
+        renderAllHabits();
+      });
+      
+      // Edit Habit Modal Setup
+      $(document).on('click', '.edit-habit-btn', function () {
+        const habitId = $(this).closest('.habit-card').data('id');
+        const habitName = $(this).closest('.habit-card').find('.habit-name').text();
+        
+        $('#editHabitId').val(habitId);
+        $('#editHabitNameInput').val(habitName);
+      });
+
+      // Save Edited Habit Name
+      $("#saveHabitNameBtn").click(function () {
+        const habitId = parseInt($('#editHabitId').val());
+        const newName = $('#editHabitNameInput').val().trim();
+        
+        if (newName) {
+          let habits = loadHabits();
+          const habitIndex = habits.findIndex(h => h.id === habitId);
+          if (habitIndex !== -1) {
+            habits[habitIndex].name = newName;
+            saveHabits(habits);
+            renderAllHabits();
+            $('#editHabitModal').modal('hide');
+          }
+        }
+      });
+
+      // Clear All Data Button
+      $("#clearAllBtn").click(function () {
+        if (confirm('WARNING: This will delete ALL habits and ALL tracking data permanently. Are you sure?')) {
+          localStorage.removeItem(STORAGE_KEY);
+          renderAllHabits();
+        }
+      });
+      
+      // Reset Tracker Button (keeps habits, clears daily data)
+      $("#resetTrackerBtn").click(function () {
+        if (confirm('This will clear all daily tracking data for all habits, but keep the habits themselves. Continue?')) {
+            let habits = loadHabits();
+            habits.forEach(h => {
+                h.completion = {};
+            });
+            saveHabits(habits);
+            renderAllHabits();
+        }
+      });
+
+
+      // Initial render on page load
+      renderAllHabits();
+    });
+  </script>
+</body>
+</html>
